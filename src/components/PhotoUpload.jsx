@@ -1,13 +1,16 @@
 import { useRef, useState } from 'react';
 import { useI18n } from '../lib/i18n';
 import { supabase } from '../lib/supabase';
+import { compressImage, DOCUMENT, PHOTO } from '../lib/compressImage';
 import { Icon } from './ui';
 import { useToast } from './Layout';
 
-const upload = async (bucket, folder, file) => {
+// Every photo is shrunk in the browser first (storage is on the free plan).
+const upload = async (bucket, folder, original) => {
+    const file = await compressImage(original, bucket === 'customer-ids' ? DOCUMENT : PHOTO);
     const ext = (file.name.split('.').pop() || 'jpg').toLowerCase();
     const path = `${folder}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
-    const { error } = await supabase.storage.from(bucket).upload(path, file, { cacheControl: '3600', upsert: false });
+    const { error } = await supabase.storage.from(bucket).upload(path, file, { cacheControl: '3600', upsert: false, contentType: file.type });
     if (error) throw error;
     return path;
 };
