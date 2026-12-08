@@ -1,3 +1,8 @@
+-- !!! WARNING: DO NOT RUN THIS FILE ON THE LIVE DATABASE !!!
+-- It starts with DROP TABLE and would delete every car, customer and rental.
+-- It only documents the first version of the schema.
+-- Changes to the live database go in supabase/migrations/ (additive only).
+
 -- ============================================================
 -- Wahid Auto Showroom - Complete Database Schema
 -- Supabase Project: qtgvmqdvghvijfbacnza
