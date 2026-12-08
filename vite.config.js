@@ -9,13 +9,13 @@ export default defineConfig({
       registerType: 'autoUpdate',
       includeAssets: ['icon-512.png'],
       manifest: {
-        name: 'Wahid Auto - Showroom Manager',
-        short_name: 'Wahid Auto',
-        description: 'Car showroom management system - Sales, Rentals, Inventory',
-        theme_color: '#0f172a',
-        background_color: '#0f172a',
+        name: 'Wahid Auto Rent',
+        short_name: 'Wahid Rent',
+        description: 'Rental contracts, returns, cars and stats',
+        theme_color: '#0B0D0C',
+        background_color: '#0B0D0C',
         display: 'standalone',
-        orientation: 'any',
+        orientation: 'portrait',
         start_url: '/',
         icons: [
           {

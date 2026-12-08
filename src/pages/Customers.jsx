@@ -1,129 +1,95 @@
-import React, { useEffect, useState } from 'react';
-import { Plus, Phone, MessageCircle, MapPin, Trash2, Pencil, CreditCard } from 'lucide-react';
-import Layout from '../components/Layout';
-import { Button, Modal, Input } from '../components/ui';
-import ImageUpload from '../components/ImageUpload';
-import { supabase } from '../lib/supabase';
+import { useMemo, useState } from 'react';
+import { useI18n } from '../lib/i18n';
+import { useStore } from '../lib/store';
+import { useRouter } from '../lib/router';
+import { Page } from '../components/Layout';
+import { Button, Chip, ContactButtons, Empty, Icon } from '../components/ui';
+import { customerMatches } from '../components/CustomerPicker';
+import { fmtDay, fmtPhone, money } from '../lib/format';
+import { grandTotal, owed } from '../lib/rental';
+
+const nameKey = (n) => (n || '').toLowerCase().replace(/[^a-z؀-ۿ ]/g, '').split(/\s+/).filter(Boolean).sort().join(' ');
+const phoneKey = (p) => { const d = String(p || '').replace(/\D/g, ''); return d.length >= 9 && !/^(\d)\1+$/.test(d.slice(-9)) ? d.slice(-9) : null; };
+
+// Same phone, or the same words in the name in another order ("Walid Bounani" / "BOUNANI WALID").
+export const findDuplicates = (customers) => {
+    const groups = new Map();
+    for (const c of customers) {
+        for (const k of [phoneKey(c.phone) && `p:${phoneKey(c.phone)}`, nameKey(c.name) && `n:${nameKey(c.name)}`].filter(Boolean)) {
+            if (!groups.has(k)) groups.set(k, []);
+            groups.get(k).push(c);
+        }
+    }
+    const seen = new Set();
+    const out = [];
+    for (const list of groups.values()) {
+        if (list.length < 2) continue;
+        const sig = list.map((c) => c.id).sort().join();
+        if (seen.has(sig)) continue;
+        seen.add(sig);
+        out.push(list);
+    }
+    return out;
+};
 
 export default function Customers() {
-    const [customers, setCustomers] = useState([]);
-    const [loading, setLoading] = useState(true);
-    const [isModalOpen, setIsModalOpen] = useState(false);
-    const [editingCustomer, setEditingCustomer] = useState(null);
-    const [viewingIdPhoto, setViewingIdPhoto] = useState(null);
-    const initialState = { name: '', phone: '', email: '', address: '', national_id: '', id_photo_url: '' };
-    const [formData, setFormData] = useState(initialState);
+    const { t, lang } = useI18n();
+    const { customers, rentals } = useStore();
+    const { navigate } = useRouter();
+    const [q, setQ] = useState('');
+    const [sort, setSort] = useState('recent');
 
-    useEffect(() => { fetchCustomers(); }, []);
+    const info = useMemo(() => {
+        const m = {};
+        for (const r of rentals) {
+            if (r.status === 'Cancelled') continue;
+            const x = m[r.customer_id] || (m[r.customer_id] = { n: 0, spent: 0, owed: 0, last: '' });
+            x.n += 1; x.spent += grandTotal(r); x.owed += owed(r);
+            if (r.start_date > x.last) x.last = r.start_date;
+        }
+        return m;
+    }, [rentals]);
 
-    const fetchCustomers = async () => {
-        setLoading(true);
-        const { data, error } = await supabase.from('customers').select('*').order('created_at', { ascending: false });
-        if (error) console.error('Error:', error);
-        else setCustomers(data || []);
-        setLoading(false);
-    };
-
-    const openAddModal = () => { setEditingCustomer(null); setFormData(initialState); setIsModalOpen(true); };
-    const openEditModal = (c) => {
-        setEditingCustomer(c);
-        setFormData({ name: c.name || '', phone: c.phone || '', email: c.email || '', address: c.address || '', national_id: c.national_id || '', id_photo_url: c.id_photo_url || '' });
-        setIsModalOpen(true);
-    };
-
-    const handleSubmit = async (e) => {
-        e.preventDefault();
-        try {
-            if (editingCustomer) {
-                const { error } = await supabase.from('customers').update(formData).eq('id', editingCustomer.id);
-                if (error) throw error;
-            } else {
-                const { error } = await supabase.from('customers').insert([formData]);
-                if (error) throw error;
-            }
-            setIsModalOpen(false); setFormData(initialState); setEditingCustomer(null); fetchCustomers();
-        } catch (error) { console.error('Error:', error); alert('Failed to save customer.'); }
-    };
-
-    const handleDelete = async (id) => {
-        if (!confirm('Delete this customer?')) return;
-        const { error } = await supabase.from('customers').delete().eq('id', id);
-        if (!error) fetchCustomers();
-    };
+    const dups = useMemo(() => findDuplicates(customers), [customers]);
+    const list = customers.filter((c) => customerMatches(c, q)).sort((a, b) => {
+        const A = info[a.id] || {}; const B = info[b.id] || {};
+        if (sort === 'best') return (B.spent || 0) - (A.spent || 0);
+        if (sort === 'owed') return (B.owed || 0) - (A.owed || 0);
+        return (B.last || b.created_at || '').localeCompare(A.last || a.created_at || '');
+    });
 
     return (
-        <Layout title="Customers">
-            <div className="space-y-6">
-                <div className="flex justify-between items-center">
-                    <h2 className="text-2xl font-bold text-white">Customer Database</h2>
-                    <Button onClick={openAddModal} icon={Plus}>Add Customer</Button>
-                </div>
-
-                <div className="glass rounded-2xl overflow-hidden">
-                    <div className="overflow-x-auto">
-                        <table className="w-full text-left">
-                            <thead>
-                                <tr className="border-b border-slate-800/50">
-                                    <th className="px-6 py-4 text-xs font-semibold text-slate-500 uppercase tracking-wider">Name</th>
-                                    <th className="px-6 py-4 text-xs font-semibold text-slate-500 uppercase tracking-wider">Contact</th>
-                                    <th className="px-6 py-4 text-xs font-semibold text-slate-500 uppercase tracking-wider">Details</th>
-                                    <th className="px-6 py-4 text-xs font-semibold text-slate-500 uppercase tracking-wider">ID Photo</th>
-                                    <th className="px-6 py-4 text-xs font-semibold text-slate-500 uppercase tracking-wider text-right">Actions</th>
-                                </tr>
-                            </thead>
-                            <tbody className="divide-y divide-slate-800/30">
-                                {customers.map(c => (
-                                    <tr key={c.id} className="hover:bg-slate-800/20 transition-colors">
-                                        <td className="px-6 py-4 font-medium text-white text-sm">{c.name}</td>
-                                        <td className="px-6 py-4">
-                                            <div className="flex items-center text-sm text-slate-400 gap-1.5"><Phone size={12} /> {c.phone}</div>
-                                            {c.email && <div className="text-xs text-slate-600 mt-0.5">{c.email}</div>}
-                                        </td>
-                                        <td className="px-6 py-4 text-sm text-slate-500">
-                                            <div className="flex items-center gap-1"><MapPin size={12} /> {c.address || '—'}</div>
-                                            <div className="text-xs mt-0.5 flex items-center gap-1"><CreditCard size={10} /> {c.national_id}</div>
-                                        </td>
-                                        <td className="px-6 py-4">
-                                            {c.id_photo_url ? (
-                                                <button onClick={() => setViewingIdPhoto(c.id_photo_url)} className="w-10 h-10 rounded-lg overflow-hidden border border-slate-700 hover:border-brand-500 transition-colors">
-                                                    <img src={c.id_photo_url} alt="ID" className="w-full h-full object-cover" />
-                                                </button>
-                                            ) : <span className="text-xs text-slate-700">—</span>}
-                                        </td>
-                                        <td className="px-6 py-4 text-right">
-                                            <div className="flex justify-end gap-1">
-                                                <a href={`https://wa.me/213${c.phone.replace(/^0+/, '')}`} target="_blank" rel="noreferrer" className="p-2 rounded-lg bg-emerald-500/10 text-emerald-400 hover:bg-emerald-500/20 transition-colors"><MessageCircle size={16} /></a>
-                                                <a href={`tel:${c.phone}`} className="p-2 rounded-lg bg-blue-500/10 text-blue-400 hover:bg-blue-500/20 transition-colors"><Phone size={16} /></a>
-                                                <button onClick={() => openEditModal(c)} className="p-2 text-slate-600 hover:text-brand-400 transition-colors"><Pencil size={16} /></button>
-                                                <button onClick={() => handleDelete(c.id)} className="p-2 text-slate-600 hover:text-red-400 transition-colors"><Trash2 size={16} /></button>
-                                            </div>
-                                        </td>
-                                    </tr>
-                                ))}
-                                {customers.length === 0 && <tr><td colSpan="5" className="px-6 py-16 text-center text-slate-600">No customers found.</td></tr>}
-                            </tbody>
-                        </table>
-                    </div>
-                </div>
-
-                <Modal isOpen={isModalOpen} onClose={() => { setIsModalOpen(false); setEditingCustomer(null); }} title={editingCustomer ? 'Edit Customer' : 'New Customer'}>
-                    <form onSubmit={handleSubmit} className="space-y-4">
-                        <Input label="Full Name" value={formData.name} onChange={e => setFormData({ ...formData, name: e.target.value })} required />
-                        <div className="grid grid-cols-2 gap-4">
-                            <Input label="Phone" type="tel" value={formData.phone} onChange={e => setFormData({ ...formData, phone: e.target.value })} required placeholder="0550..." />
-                            <Input label="Email" type="email" value={formData.email} onChange={e => setFormData({ ...formData, email: e.target.value })} />
-                        </div>
-                        <Input label="Address" value={formData.address} onChange={e => setFormData({ ...formData, address: e.target.value })} placeholder="City, area" />
-                        <Input label="National ID / License" value={formData.national_id} onChange={e => setFormData({ ...formData, national_id: e.target.value })} required />
-                        <ImageUpload bucket="customer-ids" folder={editingCustomer?.id || 'new'} multiple={false} value={formData.id_photo_url} onChange={(url) => setFormData({ ...formData, id_photo_url: url })} label="ID / License Photo" />
-                        <div className="flex justify-end pt-2"><Button type="submit">{editingCustomer ? 'Save Changes' : 'Save Customer'}</Button></div>
-                    </form>
-                </Modal>
-
-                <Modal isOpen={!!viewingIdPhoto} onClose={() => setViewingIdPhoto(null)} title="ID Photo">
-                    {viewingIdPhoto && <div className="flex justify-center"><img src={viewingIdPhoto} alt="Customer ID" className="max-w-full max-h-[70vh] rounded-xl" /></div>}
-                </Modal>
+        <Page title={t('nav.customers')} subtitle={t('cust.count', { n: customers.length })}
+            actions={<Button variant="primary" small icon="plus" onClick={() => navigate('/customers/new')}>{t('cust.add')}</Button>}>
+            <div className="search">
+                <Icon name="search" size={18} />
+                <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('cust.searchHint')} />
             </div>
-        </Layout>
+            <div className="filters">
+                {['recent', 'best', 'owed'].map((s) => <button type="button" key={s} className={`chip ${sort === s ? 'chip-green' : 'chip-grey'}`} onClick={() => setSort(s)}>{t(`cust.sort.${s}`)}</button>)}
+            </div>
+            {dups.length > 0 && !q && (
+                <button type="button" className="card alert-row" onClick={() => navigate(`/customers/${dups[0][0].id}?merge=1`)}>
+                    <Icon name="merge" size={18} /><b>{t('cust.dupTitle', { n: dups.length })}</b><span>{dups[0].map((c) => c.name).join(' / ')}</span>
+                </button>
+            )}
+            {list.slice(0, 200).map((c) => {
+                const x = info[c.id] || {};
+                return (
+                    <div key={c.id} className="card row-card">
+                        <button type="button" className="card-hit row" onClick={() => navigate(`/customers/${c.id}`)}>
+                            <span className="avatar">{(c.name || '?').trim().slice(0, 1).toUpperCase()}</span>
+                            <span className="grow">
+                                <b>{c.name || t('cust.unknown')} {c.blacklisted && <Chip tone="red">{t('cust.blacklisted')}</Chip>}</b>
+                                <small>{fmtPhone(c.phone) || t('cust.noPhone')} · {t('cust.rentalsN', { n: x.n || 0 })}{x.last ? ` · ${fmtDay(x.last, lang, { weekday: false })}` : ''}</small>
+                                {x.owed > 0 && <small className="owed">{t('money.owed')} {money(x.owed, lang)}</small>}
+                            </span>
+                        </button>
+                        <ContactButtons compact phone={c.phone} />
+                    </div>
+                );
+            })}
+            {!list.length && <Empty>{t('cust.none')}</Empty>}
+        </Page>
     );
 }
